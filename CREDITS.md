@@ -11,6 +11,11 @@ Credit goes to the people below; where a skill's author is not stated in its fil
 | `offensive-osint`, `osint-methodology` | Each has its own `README.md` describing it. |
 | `meme-coin-audit`, `security-arsenal`, `triage-validation`, `web2-recon` (and the `hunt-*` / bug-bounty set) | Carry "Operator Notes (Claude-BugHunter)" and say they extend a vendored foundation. Upstream: [elementalsouls/Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter). |
 
+## Source as I remember it (not verified)
+| Skill | Source |
+|---|---|
+| `graphify`, `rust-anything`, `leanrea` | Found on the Cursor website, through SlotByte's video. I have not checked who wrote them or under what license. |
+
 ## Projects the skills reference
 [PayloadsAllTheThings](https://github.com/swisskyrepo/PayloadsAllTheThings), [SecLists](https://github.com/danielmiessler/SecLists),
 [HowToHunt](https://github.com/KathanP19/HowToHunt), [gf](https://github.com/tomnomnom/gf), [pacu](https://github.com/RhinoSecurityLabs/pacu),
