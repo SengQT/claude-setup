@@ -14,6 +14,8 @@ Credit goes to the people below; where a skill's author is not stated in its fil
 ## Source as I remember it (not verified)
 | Skill | Source |
 |---|---|
+| `web-pentest`, `net-pentest` | From [hassan-algo/open-sesame](https://github.com/hassan-algo/open-sesame) by Hassan Anwar (MIT, notice in `licenses/open-sesame-LICENSE`). Matched by skill name; I have not compared the files line by line. |
+| bug-bounty and `hunt-*` skills | Appear to come from [elementalsouls/Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter) (MIT, copyright Sachin Sharma, notice in `licenses/Claude-BugHunter-LICENSE`): the skills name it in their own text and its description matches this set. Not compared file by file. |
 | `graphify`, `rust-anything`, `leanrea` | Found on the Cursor website, through SlotByte's video. I have not checked who wrote them or under what license. |
 
 ## Projects the skills reference
