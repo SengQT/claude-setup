@@ -1,0 +1,6 @@
+.env
+*.log
+node_modules/
+__pycache__/
+skills/.trash/
+skills/synced/
