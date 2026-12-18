@@ -10,6 +10,11 @@ Credit goes to the people below; where a skill's author is not stated in its fil
 | `karpathy-guidelines` | MIT. Derived from [Andrej Karpathy's observations](https://x.com/karpathy/status/2015883857489522876). |
 | `offensive-osint`, `osint-methodology` | Each has its own `README.md` describing it. |
 | `meme-coin-audit`, `security-arsenal`, `triage-validation`, `web2-recon` (and the `hunt-*` / bug-bounty set) | Carry "Operator Notes (Claude-BugHunter)" and say they extend a vendored foundation. Upstream: [elementalsouls/Claude-BugHunter](https://github.com/elementalsouls/Claude-BugHunter). |
+| `honeypot-setup` | MIT (`LICENSE` in the folder). From [malcommathela/honeypot](https://github.com/malcommathela/honeypot), commit `90555b9`. |
+| `agent-safety` | MIT, copyright Eric Risco (`LICENSE` in the folder). From [ericrisco/rsc-harness](https://github.com/ericrisco/rsc-harness), commit `6e6b4c1`. |
+| `cross-vendor-security-audit` | Apache-2.0, [sno-ai/agent-skills](https://github.com/sno-ai/agent-skills) commit `43ce7d6` (`LICENSE-Apache-sno`, `NOTICE`), built on Cloudflare's security-audit-skill (MIT, `LICENSE-MIT-cloudflare`). |
+| `security` | Combined from [BehiSecc/VibeSec-Skill](https://github.com/BehiSecc/VibeSec-Skill) (Apache-2.0), [markpyvo/app-lockdown](https://github.com/markpyvo/app-lockdown) (MIT) and [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) (MIT); licenses and commits in `skills/security/licenses/`. |
+| `council`, `council-rust` | Mine. They orchestrate the other skills listed here and contain none of their text. |
 
 ## Source as I remember it (not verified)
 | Skill | Source |
