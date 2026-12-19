@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copy this machine's skills and mods into the repo; review the diff and scan before committing.
+# Copy your local skills and mods into the repo; review the diff and scan before committing.
 set -euo pipefail
 cd "$(dirname "$0")"
 tar -C ~/.claude/skills --exclude=./.trash --exclude=./synced --exclude=.git --exclude=node_modules --exclude=__pycache__ -cf - . | tar -C skills -xf -

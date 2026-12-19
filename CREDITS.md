@@ -1,6 +1,6 @@
 # Credits
 
-I use this repo for easy access to my own skills across machines. Most of it is **not** my original work.
+I use this repo for easy access to my own skills. Most of it is **not** my original work.
 Credit goes to the people below; where a skill's author is not stated in its files, I say so instead of guessing.
 
 ## Stated in the files
