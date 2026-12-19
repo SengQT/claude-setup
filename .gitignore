@@ -4,3 +4,4 @@ node_modules/
 __pycache__/
 skills/.trash/
 skills/synced/
+mods/*/.claude-plugin/types/

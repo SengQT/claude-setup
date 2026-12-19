@@ -1,0 +1,1 @@
+{ "name": "usage-bar", "version": "0.1.0", "description": "Sidebar showing session usage and pinned skills you can click to run", "types": "./types/index.d.ts" }
