@@ -1,0 +1,17 @@
+export type Usage = {
+  percent?: number
+  tokens?: number
+  window: number
+  usd?: number
+  limits: { kind: string; percentUsed: number; resetsAt?: string }[]
+  /** The prompt cache: when it goes cold (ms since epoch), its TTL, tokens a cold start re-caches. */
+  cache?: { expiresAt?: number; ttl: '5m' | '1h'; recacheTokens?: number }
+  /** When these figures were read (ms since epoch); the reset countdown counts from it. */
+  checkedAt?: number
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    'usage-bar': { usage: Shaped<Usage | null>; pins: Shaped<string[]>; filter: string; isOpen: boolean; isSlim: boolean }
+  }
+}
