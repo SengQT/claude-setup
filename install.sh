@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copy these skills into ~/.claude/skills and mods into ~/.claude/mods (laptop or homelab). Safe to re-run; never deletes yours.
+# Copy these skills into ~/.claude/skills and mods into ~/.claude/mods. Safe to re-run; never deletes yours.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p ~/.claude/skills ~/.claude/mods

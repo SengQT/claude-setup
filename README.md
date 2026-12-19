@@ -1,6 +1,6 @@
 # claude-setup
 
-My Claude Code skills and mods, kept in one repo so every machine (laptop, homelab) has the same set.
+My Claude Code skills and mods, kept in one repo.
 
 ```
 git clone git@github.com:SengQT/claude-setup.git && cd claude-setup && ./install.sh
