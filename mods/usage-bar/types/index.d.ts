@@ -10,8 +10,13 @@ export type Usage = {
   checkedAt?: number
 }
 
+/** One agent still at work, as the sidebar lists it. */
+export type AgentRow = { id: string; type: string; task: string; ran: string }
+
+export type Note = { id: string; title: string; info: string }
+
 declare module 'claude-code' {
   interface PluginState {
-    'usage-bar': { usage: Shaped<Usage | null>; pins: Shaped<string[]>; filter: string; isOpen: boolean; isSlim: boolean }
+    'usage-bar': { usage: Shaped<Usage | null>; pins: Shaped<string[]>; notes: Shaped<Note[]>; filter: string; isOpen: boolean; agents: Shaped<AgentRow[]> }
   }
 }
