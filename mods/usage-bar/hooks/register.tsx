@@ -66,9 +66,9 @@ const MODEL_CMDS = [
 
 // Pinned projects: each fills the prompt with the command that opens its card.
 const PROJECTS = [
-  { name: 'NoroClock', cmd: '/noroclock', desc: 'Project card: path, stack, test commands, rules not to break (code: ~/NoroClock).' },
+  { name: 'NoroClock', cmd: '/noroclock', desc: 'Project card: path, stack, test commands, rules not to break (code: ~/Projects/NoroClock).' },
   { name: 'Homelab', cmd: '/homelab', desc: 'Project card: repo, stack, services, rules not to break (repo: SengQT/Homelab).' },
-  { name: 'Aws-final', cmd: '/aws', desc: 'Project card: Asset Tracker repo, stack, checks, rules not to break (code: ~/Aws-final).' },
+  { name: 'Aws-final', cmd: '/aws', desc: 'Project card: Asset Tracker repo, stack, checks, rules not to break (code: ~/Projects/Aws-final).' },
 ]
 
 async function refresh($: EngineInterface) {
