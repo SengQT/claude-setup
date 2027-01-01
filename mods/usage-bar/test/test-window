@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mod=$(cd "$(dirname "$0")/.." && pwd)
+node --input-type=module - "$mod/window/format.mjs" <<'JS'
+import assert from "node:assert/strict"
+const f = await import(process.argv[2])
+const now = Date.parse("2026-12-19T10:00:00Z")
+const left = iso => f.until(Date.parse(iso), now)
+assert.equal(left("2026-12-19T10:00:30Z"), "1m")
+assert.equal(left("2026-12-19T12:14:00Z"), "2h 14m")
+assert.equal(left("2026-12-22T14:00:00Z"), "3d 4h")
+assert.equal(left("2026-12-19T09:00:00Z"), "now")
+assert.equal(left("not a date"), "now")
+assert.deepEqual([f.ran(0, 59000), f.ran(0, 60000), f.ran(0, 3700000)], ["59s", "1m", "1h 1m"])
+assert.deepEqual([0, 60000, 120000, 9e9].map(ms => f.guess(0, 120000, ms)), [0, 55, 80, 95])
+assert.equal(f.guess(5, 120000, 0), 0)
+assert.equal(f.shortFolder("~/Projects/shop"), "~/Projects/shop")
+assert.equal(f.shortFolder("~/" + "long/".repeat(20) + "end").length <= 38, true)
+assert.match(f.shortFolder("~/" + "long/".repeat(20) + "end"), /^…\/long.*\/end$/)
+assert.deepEqual([f.tokens(999), f.tokens(71000), f.tokens(1000000)], ["999", "71k", "1M"])
+JS
+if ! command -v qs >/dev/null; then echo "window: not run, Quickshell is not installed"; exit 0; fi
+tmp=$(mktemp -d)
+sleep 60 & chat=$!
+trap 'kill $chat 2>/dev/null || true; rm -rf "$tmp"' EXIT
+cp -r "$mod/window" "$tmp/window"
+sed -i "/^        title: \"AI Team\"/r $mod/test/probe.qml" "$tmp/window/shell.qml"
+mkdir -p "$tmp/run/ai-team" "$tmp/bin"
+printf '#!/bin/sh\necho "$@" >>"%s"\n' "$tmp/hyprctl.log" >"$tmp/bin/hyprctl"
+chmod +x "$tmp/bin/hyprctl"
+cat >"$tmp/run/ai-team/$chat.json" <<'JSON'
+{"at":1,"project":"mine","folder":"~/Projects/mine","state":"busy","busySince":1,"usualMs":120000,"agents":[{"id":"a","who":"Scout","job":"Finder","task":"look","state":"working","tokens":5,"startedAt":1,"usualMs":120000},{"id":"off-Dot","who":"Dot","job":"Sign painter","state":"off"}],"usage":{"percent":7,"tokens":5,"window":10,"usd":1,"limits":[{"kind":"five_hour","percentUsed":1}],"cache":{"expiresAt":1,"recacheTokens":5}},"notes":[{"id":"1","title":"Call","info":"Call the bank"}],"pins":[{"name":"/council","fill":"/council ","about":"Reviews"}],"projects":[{"name":"Shop","fill":"/shop","about":"Card"}]}
+JSON
+echo '{"project":"other"}' >"$tmp/run/ai-team/1.json"
+(sleep 2.5; kill "$chat") &
+code=0
+AI_TEAM_CHAT=$chat PATH="$tmp/bin:$PATH" XDG_RUNTIME_DIR="$tmp/run" QT_QPA_PLATFORM=offscreen timeout 20 qs --no-color -p "$tmp/window" >"$tmp/log" 2>&1 || code=$?
+fail() { echo "window: $1" >&2; cat "$tmp/log" >&2; exit 1; }
+[ "$code" -eq 0 ] || fail "exit $code, 124 means it stayed open after its chat ended"
+grep -qE 'sees mine 2 moves true bars ~95% ~95% 0%$' "$tmp/log" || fail "did not show its own chat"
+for click in '{"fill":"/council "}' '{"fill":"/shop"}' '{"fill":"Call the bank"}' '{"done":"1"}' '{"fill":"/team Scout"}'; do
+    grep -qF "AI_TEAM $click" "$tmp/log" || fail "no click $click"
+done
+if grep -qE 'TypeError|ReferenceError|SyntaxError|binding loop|Unable to assign' "$tmp/log"; then fail "errors in the log"; fi
+[ "$(grep -c aiTeamFocusChat "$tmp/hyprctl.log")" -eq 5 ] || fail "did not go back to the chat"
+echo "window: ok"

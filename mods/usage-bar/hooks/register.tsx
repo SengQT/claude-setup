@@ -1,120 +1,335 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register } from 'claude-code'
 
-import type { AgentRow, Note, Usage } from '../types'
+type AgentState = 'working' | 'waiting' | 'resting' | 'done' | 'failed' | 'stopped' | 'ended'
 
-const PANE = 'usage-bar'
-const TITLE = '◔ Usage'
-const STORE_KEY = 'pins'
+type AgentRow = {
+  id: string
+  who: string
+  job: string
+  type: string
+  task: string
+  state: AgentState
+  tokens: number
+  startedAt: number
+  endedAt?: number
+}
+
+type Note = { id: string; title: string; info: string }
+
+type Project = { name: string; fill: string; about: string }
+
+type Usage = {
+  percent?: number
+  tokens?: number
+  window: number
+  usd?: number
+  limits: { kind: string; percentUsed: number; resetsAt?: string }[]
+  cache?: { expiresAt?: number; recacheTokens?: number }
+}
+
+const PINS_KEY = 'pins'
 const NOTES_KEY = 'notes'
 const PICK = 'usage-bar-pick'
+const MARK = 'AI_TEAM '
+const ENDED_ROW_MS = 8_000
+const TIMES_KEY = 'times'
+const MAIN = 'main chat'
+const FIRST_GUESS_MS = 120_000
+const TIMES_KEPT = 9
 
-const usage = atom({ plugin: 'usage-bar', key: 'usage' } as const, null, { shape: 'usage-1' })
-const pins = atom({ plugin: 'usage-bar', key: 'pins' } as const, [], { shape: 'pins-1' })
-const notes = atom({ plugin: 'usage-bar', key: 'notes' } as const, [], { shape: 'notes-1' })
+const CAST: Record<string, { who: string; job: string }> = {
+  Explore: { who: 'Scout', job: 'Finder' },
+  Plan: { who: 'Archie', job: 'Architect' },
+  'general-purpose': { who: 'Mason', job: 'Builder' },
+  claude: { who: 'Mason', job: 'Builder' },
+  'claude-code-guide': { who: 'Paige', job: 'Librarian' },
+  'web-fetch': { who: 'Dash', job: 'Courier' },
+  'statusline-setup': { who: 'Dot', job: 'Sign painter' },
+}
+
+const PROJECTS_FILE = '.claude/ai-team-projects.json'
+
 const filter = atom({ plugin: 'usage-bar', key: 'filter' } as const, '')
-const isOpen = atom({ plugin: 'usage-bar', key: 'isOpen' } as const, false)
-const agents = atom({ plugin: 'usage-bar', key: 'agents' } as const, [], { shape: 'agents-1' })
+const pinsShown = atom({ plugin: 'usage-bar', key: 'pinsShown' } as const, 0)
 
-const bar = (pct: number, width = 16) => {
-  const full = Math.round((Math.min(100, Math.max(0, pct)) / 100) * width)
-  return '█'.repeat(full) + '░'.repeat(width - full)
-}
-const k = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`)
-
-// Time from `now` until an ISO reset time, e.g. "2h 14m", "3d 4h", "now".
-export const left = (resetsAt: string, now: number) => {
-  const min = Math.ceil((Date.parse(resetsAt) - now) / 60_000)
-  if (!(min > 0)) return 'now'
-  const d = Math.floor(min / 1440), h = Math.floor((min % 1440) / 60), m = min % 60
-  return d > 0 ? `${d}d ${h}h` : h > 0 ? `${h}h ${m}m` : `${m}m`
+const STATES: Record<AgentInfo['status'], AgentState> = {
+  pending: 'working',
+  running: 'working',
+  waiting: 'waiting',
+  idle: 'resting',
+  completed: 'done',
+  failed: 'failed',
+  killed: 'stopped',
 }
 
-// Time until the prompt cache goes cold, rounded up to the minute: "4m", "<1m", or null when cold.
-export const cacheLeft = (expiresAt: number | undefined, now: number) => {
-  const ms = (expiresAt ?? 0) - now
-  return ms <= 0 ? null : ms < 60_000 ? '<1m' : `${Math.ceil(ms / 60_000)}m`
+const isLive = (state: AgentState) => state === 'working' || state === 'waiting' || state === 'resting'
+
+const freeName = (base: string, taken: string[]) => {
+  if (!taken.includes(base)) return base
+  let n = 2
+  while (taken.includes(`${base} ${n}`)) n++
+  return `${base} ${n}`
 }
 
-// The agents still at work, oldest first, with how long each has run.
-export const activeAgents = (
-  list: Pick<AgentInfo, 'id' | 'type' | 'description' | 'status' | 'startTime'>[],
+export const teamRows = (
+  before: AgentRow[],
+  list: Pick<AgentInfo, 'id' | 'type' | 'description' | 'status' | 'startTime' | 'tokenCount'>[],
   now: number,
-): AgentRow[] =>
-  list
-    .filter(a => a.status === 'pending' || a.status === 'running' || a.status === 'waiting')
-    .sort((a, b) => a.startTime - b.startTime)
-    .map(a => {
-      const min = Math.floor((now - a.startTime) / 60_000)
-      return { id: a.id, type: a.type, task: a.description, ran: min < 1 ? '<1m' : `${min}m` }
+): AgentRow[] => {
+  const rows: AgentRow[] = []
+  for (const a of list) {
+    const old = before.find(r => r.id === a.id)
+    const state = STATES[a.status]
+    if (!old && !isLive(state)) continue
+    const cast = CAST[a.type] ?? { who: a.type, job: 'Helper' }
+    rows.push({
+      id: a.id,
+      who: old?.who ?? freeName(cast.who, [...before, ...rows].map(r => r.who)),
+      job: cast.job,
+      type: a.type,
+      task: a.description,
+      state,
+      tokens: a.tokenCount,
+      startedAt: a.startTime,
+      ...(isLive(state) ? {} : { endedAt: old?.endedAt ?? now }),
     })
-
-const cacheLine = (u: Usage) => {
-  if (!u.cache) return null
-  const t = cacheLeft(u.cache.expiresAt, u.checkedAt ?? 0)
-  return t ? `🔥 Cache warm: ${t} left (${u.cache.ttl})` : '🧊 Cache cold'
+  }
+  for (const old of before) {
+    if (list.some(a => a.id === old.id)) continue
+    rows.push(isLive(old.state) ? { ...old, state: 'ended', endedAt: now } : old)
+  }
+  return rows
+    .filter(r => r.endedAt === undefined || now - r.endedAt < ENDED_ROW_MS)
+    .sort((a, b) => a.startedAt - b.startedAt)
 }
 
-// Model / orchestration shortcuts: each fills the prompt, Enter sends it.
-const MODEL_CMDS = [
-  {
-    cmd: '/model opusplan',
-    desc: 'Opus plans, Sonnet codes. Shift+Tab into plan mode to plan with Opus; leave it and Sonnet does the work.',
-  },
-  { cmd: '/agents', desc: 'Create or edit subagents and pick which model each one runs on (e.g. Haiku for search).' },
-]
+type Times = Record<string, number[]>
 
-// Pinned projects: each fills the prompt with the command that opens its card.
-const PROJECTS = [
-  { name: 'Shop', cmd: '/shop', desc: 'Project card: path, stack, test commands, rules not to break (code: ~/shop).' },
-  { name: 'Server', cmd: '/server', desc: 'Project card: repo, stack, services, rules not to break.' },
-  { name: 'Blog', cmd: '/blog', desc: 'Project card: repo, stack, checks, rules not to break (code: ~/blog).' },
-]
+export const timesIn = (saved: unknown): Times => {
+  if (typeof saved !== 'object' || saved === null) return {}
+  return Object.fromEntries(
+    Object.entries(saved).map(([type, list]) => [
+      type,
+      Array.isArray(list) ? list.filter((ms): ms is number => Number.isFinite(ms) && ms > 0) : [],
+    ]),
+  )
+}
 
-async function refresh($: EngineInterface) {
+export const usualMs = (times: Times, type: string) => {
+  const sorted = [...(times[type] ?? [])].sort((a, b) => a - b)
+  return sorted[Math.floor(sorted.length / 2)] ?? FIRST_GUESS_MS
+}
+
+export const finishedNow = (before: AgentRow[], after: AgentRow[]) =>
+  after
+    .filter(a => a.state === 'done' && before.some(b => b.id === a.id && isLive(b.state)))
+    .map(a => ({ type: a.type, ms: (a.endedAt ?? a.startedAt) - a.startedAt }))
+
+const baseName = (who: string) => who.replace(/ \d+$/, '')
+
+export const wholeTeam = (rows: AgentRow[]) => {
+  const cast = [...new Map(Object.values(CAST).map(c => [c.who, c])).values()]
+  const known = cast.flatMap(({ who, job }) => {
+    const working = rows.filter(r => baseName(r.who) === who)
+    return working.some(r => r.who === who) ? working : [{ id: `off-${who}`, who, job, state: 'off' as const }, ...working]
+  })
+  return [...known, ...rows.filter(r => !cast.some(c => c.who === baseName(r.who)))]
+}
+
+let busySince: number | null = null
+let usage: Usage | null = null
+let projects: Project[] = []
+let agents: AgentRow[] = []
+let written = ''
+let isShown = false
+let queue: Promise<unknown> = Promise.resolve()
+
+const inOrder = (work: () => Promise<void>) => {
+  const run = queue.then(work)
+  queue = run.catch(() => undefined)
+  return run
+}
+
+async function statusFile($: EngineInterface) {
+  const runtime = await $.env.get('XDG_RUNTIME_DIR')
+  const pid = (await $.process.hookEnv()).CLAUDE_PID
+  return runtime && pid ? `${runtime}/ai-team/${pid}` : null
+}
+
+async function refreshUsage($: EngineInterface) {
   const u = await $.session.usage()
-  const next: Usage = {
+  usage = {
     percent: u.context.percent,
     tokens: u.context.tokens,
     window: u.context.window,
     usd: u.cost?.usd,
     limits: u.rateLimits.map(r => ({ kind: r.kind, percentUsed: r.percentUsed, resetsAt: r.resetsAt })),
-    cache: u.promptCache && {
-      expiresAt: u.promptCache.expiresAt,
-      ttl: u.promptCache.ttl,
-      recacheTokens: u.promptCache.recacheTokens,
-    },
-    checkedAt: await $.clock.now(),
+    cache: u.promptCache && { expiresAt: u.promptCache.expiresAt, recacheTokens: u.promptCache.recacheTokens },
   }
-  await update($, usage, () => next)
 }
 
-async function refreshAgents($: EngineInterface) {
-  const next = activeAgents(await $.agent.list(), await $.clock.now())
-  // Write only on a change: every write redraws the sidebar.
-  if (JSON.stringify(next) !== JSON.stringify(await read($, agents))) await update($, agents, () => next)
-}
+export const folderName = (path: string, home: string | undefined) =>
+  home && (path === home || path.startsWith(`${home}/`)) ? `~${path.slice(home.length)}` : path
 
-async function openPane($: EngineInterface) {
-  await update($, isOpen, () => true)
-  return $.ui.open({ id: PANE, title: TITLE, columns: 40 })
-}
+const publish = ($: EngineInterface) =>
+  inOrder(async () => {
+    const file = await statusFile($)
+    if (!file || !isShown) return
+    const now = await $.clock.now()
+    const cwd = await $.session.cwd()
+    const before = agents
+    agents = teamRows(before, await $.agent.list(), now)
+    const state = (await $.session.info()).state?.status ?? 'idle'
+    const finished = finishedNow(before, agents)
+    if (state === 'busy') busySince ??= now
+    if (state === 'idle' && busySince !== null) {
+      finished.push({ type: MAIN, ms: now - busySince })
+      busySince = null
+    }
+    const times = timesIn(await $.store.get(TIMES_KEY))
+    if (finished.length > 0) {
+      for (const { type, ms } of finished) times[type] = [...(times[type] ?? []), ms].slice(-TIMES_KEPT)
+      await $.store.set(TIMES_KEY, times)
+    }
+    const about = new Map((await $.command.list()).map(c => [c.name, c.description]))
+    const status = {
+      project: cwd.split('/').pop() || '/',
+      folder: folderName(cwd, await $.env.get('HOME')),
+      state,
+      busySince,
+      usualMs: usualMs(times, MAIN),
+      agents: wholeTeam(agents.map(a => ({ ...a, usualMs: usualMs(times, a.type) }))),
+      usage,
+      notes: notesIn(await $.store.get(NOTES_KEY)),
+      pins: (await loadPins($)).map(name => ({ name: `/${name}`, fill: `/${name} `, about: about.get(name) ?? '' })),
+      projects,
+    }
+    const text = JSON.stringify(status)
+    if (text === written) return
+    await $.fs.write(`${file}.tmp`, JSON.stringify({ at: now, ...status }))
+    await $.fs.rename(`${file}.tmp`, `${file}.json`)
+    written = text
+  })
 
-// The store (kept across sessions) is the source of truth for pins; the atom only
-// mirrors it so the panes redraw. /clear wipes $.state without a session.start.
 async function loadPins($: EngineInterface): Promise<string[]> {
-  const saved = await $.store.get(STORE_KEY)
+  const saved = await $.store.get(PINS_KEY)
   return Array.isArray(saved) ? saved.filter((s): s is string => typeof s === 'string') : []
 }
 
+const isProject = (p: unknown): p is Project => {
+  const v = p as Project | null
+  return typeof v?.name === 'string' && typeof v.fill === 'string' && typeof v.about === 'string'
+}
+
+async function loadProjects($: EngineInterface): Promise<Project[]> {
+  const file = `${await $.env.get('HOME')}/${PROJECTS_FILE}`
+  if (!(await $.fs.exists(file))) return []
+  const saved: unknown = JSON.parse(await $.fs.read(file))
+  if (!Array.isArray(saved) || !saved.every(isProject)) throw new Error('it must be a list of { name, fill, about }')
+  return saved
+}
+
 async function savePins($: EngineInterface, fn: (list: string[]) => string[]) {
-  const next = fn(await loadPins($))
-  await $.store.set(STORE_KEY, next)
-  await update($, pins, () => next)
+  await $.store.set(PINS_KEY, fn(await loadPins($)))
+  await update($, pinsShown, n => n + 1)
 }
 
 async function addPin($: EngineInterface, name: string) {
   await savePins($, list => (list.includes(name) ? list : [...list, name]))
+}
+
+async function pickable($: EngineInterface) {
+  return (await $.command.list()).filter(c => c.source !== 'builtin')
+}
+
+export const clickIn = (line: string): { fill: string } | { done: string } | null => {
+  const at = line.indexOf(MARK)
+  if (at < 0) return null
+  const click = JSON.parse(line.slice(at + MARK.length)) as { fill?: unknown; done?: unknown }
+  if (typeof click.fill === 'string') return { fill: click.fill }
+  return typeof click.done === 'string' ? { done: click.done } : null
+}
+
+async function onClick($: EngineInterface, line: string) {
+  const click = clickIn(line)
+  if (!click) return
+  if ('fill' in click) {
+    const { isFilled } = await $.prompt.fill({ text: click.fill })
+    if (!isFilled) $.ui.toast('Answer the open question first, then click again.')
+    return
+  }
+  const note = notesIn(await $.store.get(NOTES_KEY)).find(n => n.id === click.done)
+  if (!note) return
+  await saveNotes($, list => list.filter(n => n.id !== note.id))
+  await publish($)
+  $.ui.toast(`Done: ${note.info}`)
+}
+
+type Child = Awaited<ReturnType<EngineInterface['process']['open']>>['token']
+let child: Child | null = null
+let isOpening = false
+
+async function follow($: EngineInterface, mine: Child) {
+  let rest = ''
+  let said = ''
+  try {
+    for (;;) {
+      const piece = await $.process.read({ token: mine })
+      if ('exit' in piece) {
+        if (child === mine && piece.exit.code !== 0) $.ui.toast(`The AI Team window stopped: ${said.trim().slice(-200)}`)
+        return
+      }
+      if (!('text' in piece)) continue
+      said = (said + piece.text).slice(-2_000)
+      const lines = (rest + piece.text).split('\n')
+      rest = lines.pop() ?? ''
+      for (const line of lines) await onClick($, line).catch((e: unknown) => $.ui.toast(`That click did not work: ${String(e)}`))
+    }
+  } catch (e) {
+    if (child === mine) $.ui.toast(`The AI Team window stopped: ${String(e)}`)
+  } finally {
+    if (child === mine) child = null
+  }
+}
+
+async function openWindow($: EngineInterface) {
+  const file = await statusFile($)
+  if (!file || !(await $.env.get('WAYLAND_DISPLAY')))
+    return 'The AI Team window needs a Linux (Wayland) desktop with Quickshell.'
+  if (child || isOpening) return null
+  isOpening = true
+  try {
+    projects = await loadProjects($).catch((e: unknown) => {
+      $.ui.toast(`Pinned projects not loaded from ~/${PROJECTS_FILE}: ${String(e)}`)
+      return []
+    })
+    await refreshUsage($)
+    await publish($)
+    const { token } = await $.process.open({
+      argv: ['qs', '--no-color', '-p', `${$.plugin.root}/window`],
+      env: { AI_TEAM_CHAT: file.split('/').pop() ?? '', MALLOC_CONF: 'narenas:1' },
+    })
+    child = token
+    void follow($, token)
+    return null
+  } catch (e) {
+    return `The AI Team window did not open: ${String(e)}`
+  } finally {
+    isOpening = false
+  }
+}
+
+async function closeWindow($: EngineInterface) {
+  const mine = child
+  child = null
+  if (mine) await $.process.close({ token: mine })
+}
+
+async function toggleWindow($: EngineInterface) {
+  if (!child) return openWindow($)
+  await closeWindow($)
+  return null
 }
 
 const isNote = (n: unknown): n is Note => {
@@ -129,7 +344,7 @@ async function saveNotes($: EngineInterface, fn: (list: Note[]) => Note[]) {
     const held = await $.store.get(NOTES_KEY, { isVersioned: true })
     const next = fn(notesIn(held.value))
     const { isSet } = await $.store.set(NOTES_KEY, next, { ifVersion: held.version })
-    if (isSet) return update($, notes, () => next)
+    if (isSet) return
   }
 }
 
@@ -163,88 +378,66 @@ async function noteFromChat($: EngineInterface) {
   return { title: shortTitle(title), info: rest.join(' ').trim() || title }
 }
 
-// Pickable = everything but built-in commands (skills, plugin and user commands).
-async function pickable($: EngineInterface) {
-  return (await $.command.list()).filter(c => c.source !== 'builtin')
-}
-
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const ran = await next(e)
-    await $.command.register({ name: 'usage-bar', description: 'Open the usage & pinned skills sidebar' })
-    await $.command.register({ name: 'pin', description: 'Pin a skill to the sidebar: /pin <skill>' })
-    await $.command.register({ name: 'unpin', description: 'Unpin a skill: /unpin <skill>' })
+    isShown = (await $.session.surface()) !== null
+    await $.command.register({ name: 'usage-bar', description: 'Open or close the AI Team window of this chat' })
     await $.command.register({
       name: 'next',
       description: 'Remember something for next time: /next <text>, or /next alone to save where this chat stands',
     })
-    const saved = await loadPins($)
-    await update($, pins, () => saved)
-    await refresh($)
-    await refreshAgents($)
-    // Keep the reset countdown moving while the session sits idle (timers stop on reload).
-    $.clock.every(60_000, () => refresh($))
-    // No event says an agent finished in the background, so look every 5 seconds.
-    $.clock.every(5_000, () => refreshAgents($))
-    void openPane($)
+    await $.command.register({ name: 'pin', description: 'Pin a skill to the AI Team window: /pin <skill>' })
+    await $.command.register({ name: 'unpin', description: 'Unpin a skill: /unpin <skill>' })
+    await $.command.register({ name: 'team', description: "Open an agent's chat by its name: /team Scout, or /team alone for the main chat" })
+    if (!isShown) return ran
+    $.clock.every(60_000, () => refreshUsage($))
+    $.clock.every(2_000, () => publish($))
+    if ((await $.session.surface()) === 'terminal' && (await $.env.get('WAYLAND_DISPLAY'))) {
+      const problem = await openWindow($)
+      if (problem) $.ui.toast(problem)
+    }
     return ran
   })
 
-  // Usage changes when a turn starts/ends; refresh on every busy/idle switch.
   on('session.state', async ($, e, next) => {
     const ran = await next(e)
-    await refresh($)
-    await refreshAgents($)
+    if (!isShown) return ran
+    await refreshUsage($)
+    await publish($)
     return ran
   })
 
-  on('command.run', { command: 'usage-bar' }, async $ => {
-    await refresh($)
-    await refreshAgents($)
-    const r = await openPane($)
-    return { text: r.isPlaced ? 'Usage sidebar opened.' : `Usage sidebar waiting: ${r.reason}` }
-  })
-
-  // Closed by the person (✕/Esc) or by the toggle: keep the toggle's label in step.
-  on('ui.close', async ($, e, next) => {
-    if (e.id === PANE) await update($, isOpen, () => false)
+  on('session.end', async ($, e, next) => {
+    if (e.reason !== 'clear' && e.reason !== 'resume') {
+      isShown = false
+      await closeWindow($)
+      await inOrder(async () => {
+        const file = await statusFile($)
+        if (file && written) await $.fs.remove(`${file}.json`)
+        written = ''
+      })
+    }
     return next(e)
   })
 
-  // Always-there toggle in the band above the prompt.
+  on('command.run', { command: 'usage-bar' }, async $ => ({ text: (await toggleWindow($)) ?? (child ? 'AI Team window opened.' : 'AI Team window closed.') }))
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const { Box, Button } = $.ui.resolve(e)
-    const open = await read($, isOpen)
     return (
       <Box>
-        <Button
-          key="toggle"
-          onPress={() => void (open ? $.ui.close({ id: PANE }) : openPane($))}
-        >
-          {open ? '◔ Hide sidebar' : '◔ Show sidebar'}
+        <Button key="toggle" onPress={() => void toggleWindow($).then(problem => problem && $.ui.toast(problem))}>
+          ◔ AI Team
         </Button>
+        {e.props.view?.agentId && (
+          <Button key="main-chat" onPress={() => void $.ui.view({})}>
+            ◂ Back to Main AI
+          </Button>
+        )}
       </Box>
     )
-  })
-
-  on('command.run', { command: 'pin' }, async ($, e) => {
-    const name = e.args.trim().replace(/^\//, '')
-    const known = name !== '' && (await $.command.list()).some(c => c.name === name)
-    if (!known) {
-      // No name or no exact match: open the picker, filtered by what was typed.
-      await update($, filter, () => name)
-      await $.ui.open({ id: PICK, title: '📌 Pin a skill', focus: true, closeOnEscape: true })
-      return { text: name ? `No exact match for "${name}"; pick one.` : 'Pick a skill to pin.' }
-    }
-    await addPin($, name)
-    return { text: `Pinned /${name}.` }
-  })
-
-  on('command.run', { command: 'unpin' }, async ($, e) => {
-    const name = e.args.trim().replace(/^\//, '')
-    await savePins($, list => list.filter(p => p !== name))
-    return { text: `Unpinned /${name}.` }
   })
 
   on('command.run', { command: 'next' }, async ($, e) => {
@@ -259,118 +452,37 @@ export const register: Register = on => {
     return { text: `Saved for next time: ${title}` }
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
-    const u = await read($, usage)
-    await read($, pins) // subscribe: a pin/unpin redraws
-    const list = await loadPins($)
-    await read($, notes)
-    const todo = notesIn(await $.store.get(NOTES_KEY)).map(n => ({ id: `note-${n.id}`, label: n.title, fill: n.info, desc: n.info, noteId: n.id }))
-    const working = await read($, agents)
-    const viewing = e.props.view?.agentId
-    const descs = new Map((await $.command.list()).map(c => [c.name, c.description]))
-    const items = [
-      ...list.map(name => ({ id: `pin-${name}`, label: `/${name}`, fill: `/${name} `, desc: descs.get(name) ?? '' })),
-      ...PROJECTS.map(p => ({ id: `proj-${p.name}`, label: p.name, fill: p.cmd, desc: p.desc })),
-      ...MODEL_CMDS.map(m => ({ id: `cmd-${m.cmd}`, label: m.cmd, fill: m.cmd, desc: m.desc })),
-    ]
-    const tip = (it: (typeof items)[number]) => (
-      <Box key={`tip-${it.id}`} display="none" hover={{ scope: it.id, display: 'flex' }}>
-        <Text dimColor wrap="wrap">ℹ {it.desc || 'No description.'}</Text>
-      </Box>
-    )
-    const row = (it: (typeof items)[number]) => (
-      <Box key={it.id} hover={{ scope: it.id }}>
-        <Button key={`b-${it.id}`} onPress={() => void $.prompt.fill({ text: it.fill })}>
-          {it.label}
-        </Button>
-      </Box>
-    )
+  on('command.run', { command: 'team' }, async ($, e) => {
+    const name = e.args.trim().toLowerCase()
+    const agent = agents.find(a => a.who.toLowerCase() === name)
+    if (name && !agent) return { text: `No agent called "${e.args.trim()}" is working right now.` }
+    const { deny } = await $.ui.view(agent ? { agentId: agent.id } : {})
+    return { text: deny ?? (agent ? `Showing ${agent.who}. /team goes back to Main AI.` : 'Showing Main AI.') }
+  })
 
-    return (
-      <Box flexDirection="column">
-        <Text bold>📝 Next up</Text>
-        {todo.length === 0 && <Text dimColor>Nothing saved. Use /next &lt;text&gt;</Text>}
-        {todo.map(n => (
-          <Box key={`next-${n.noteId}`}>
-            {row(n)}
-            <Button
-              key={`done-${n.noteId}`}
-              onPress={() => void saveNotes($, all => all.filter(x => x.id !== n.noteId)).then(() => $.ui.toast(`Done: ${n.desc}`))}
-            >
-              ✓
-            </Button>
-          </Box>
-        ))}
-        {todo.map(tip)}
-        <Text> </Text>
-        <Text bold>⚡ Agents{working.length > 0 ? ` (${working.length} running)` : ''}</Text>
-        {working.length === 0 && <Text dimColor>None running.</Text>}
-        {working.map(a => (
-          <Box key={`agent-${a.id}`} flexDirection="column">
-            <Button
-              key={`b-agent-${a.id}`}
-              onPress={() => void $.ui.view({ agentId: a.id }).then(v => v.deny && $.ui.toast(v.deny))}
-            >
-              {a.task.slice(0, 30) || a.type}
-            </Button>
-            <Text dimColor>  {a.type} · {a.ran}</Text>
-          </Box>
-        ))}
-        {viewing && (
-          <Button key="main-chat" onPress={() => void $.ui.view({})}>
-            ◂ Back to main chat
-          </Button>
-        )}
-        <Text> </Text>
-        <Text bold>Context</Text>
-        {u?.percent === undefined ? (
-          <Text dimColor>No usage yet.</Text>
-        ) : (
-          <Box flexDirection="column">
-            <Text>{bar(u.percent)} {Math.round(u.percent)}%</Text>
-            <Text dimColor>{k(u.tokens ?? 0)} / {k(u.window)} tokens</Text>
-          </Box>
-        )}
-        {u?.usd !== undefined && <Text dimColor>Cost ≈ ${u.usd.toFixed(2)}</Text>}
-        {(u?.limits ?? []).map(l => (
-          <Box key={l.kind} flexDirection="column">
-            <Text>
-              {l.kind.replace('_', ' ')}: {bar(l.percentUsed, 10)} {Math.round(l.percentUsed)}%
-            </Text>
-            {l.resetsAt && <Text dimColor>  resets in {left(l.resetsAt, u!.checkedAt ?? 0)}</Text>}
-          </Box>
-        ))}
-        {u && cacheLine(u) && (
-          <Box flexDirection="column">
-            <Text>{cacheLine(u)}</Text>
-            {u.cache?.recacheTokens !== undefined && (
-              <Text dimColor>  cold start re-caches ≈{k(u.cache.recacheTokens)} tokens</Text>
-            )}
-          </Box>
-        )}
-        <Text> </Text>
-        <Text bold>📌 Pinned skills</Text>
-        {list.length === 0 && <Text dimColor>None. Use /pin &lt;skill&gt;</Text>}
-        {items.filter(it => it.id.startsWith('pin-')).map(row)}
-        <Text> </Text>
-        <Text bold>📁 Pinned projects</Text>
-        {items.filter(it => it.id.startsWith('proj-')).map(row)}
-        <Text> </Text>
-        <Text bold>🤖 Models</Text>
-        {items.filter(it => it.id.startsWith('cmd-')).map(row)}
-        <Text> </Text>
-        {/* Tooltip line: each one shows only while its button's hover scope is lit. */}
-        {items.map(tip)}
-      </Box>
-    )
+  on('command.run', { command: 'pin' }, async ($, e) => {
+    const name = e.args.trim().replace(/^\//, '')
+    const known = name !== '' && (await $.command.list()).some(c => c.name === name)
+    if (!known) {
+      await update($, filter, () => name)
+      await $.ui.open({ id: PICK, title: '📌 Pin a skill', focus: true, closeOnEscape: true })
+      return { text: name ? `No exact match for "${name}"; pick one.` : 'Pick a skill to pin.' }
+    }
+    await addPin($, name)
+    return { text: `Pinned /${name}.` }
+  })
+
+  on('command.run', { command: 'unpin' }, async ($, e) => {
+    const name = e.args.trim().replace(/^\//, '')
+    await savePins($, list => list.filter(p => p !== name))
+    return { text: `Unpinned /${name}.` }
   })
 
   on('ui.render', { component: 'Pane', requestId: PICK }, async ($, e) => {
     const { Box, Text, Button, Input } = $.ui.resolve(e)
     const raw = await read($, filter)
     const q = raw.toLowerCase()
-    await read($, pins)
+    await read($, pinsShown)
     const pinned = await loadPins($)
     const all = await pickable($)
     const hits = all.filter(c => !q || c.name.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))

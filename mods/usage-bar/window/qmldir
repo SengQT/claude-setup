@@ -1,0 +1,7 @@
+singleton Theme 1.0 Theme.qml
+Character 1.0 Character.qml
+Bar 1.0 Bar.qml
+TeamRow 1.0 TeamRow.qml
+Team 1.0 Team.qml
+Pressable 1.0 Pressable.qml
+Block 1.0 Block.qml

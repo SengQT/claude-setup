@@ -1,1 +1,1 @@
-{ "name": "usage-bar", "version": "0.1.0", "description": "Sidebar showing session usage and pinned skills you can click to run", "types": "./types/index.d.ts" }
+{ "name": "usage-bar", "version": "0.3.0", "description": "AI Team window: the main chat, its running agents, usage, notes, pinned skills and projects", "types": "./types/index.d.ts" }

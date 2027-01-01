@@ -1,13 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
 
-const PANE = {
-  plugin: 'usage-bar',
-  component: 'Pane',
-  requestId: 'usage-bar',
-  props: { title: '◔ Usage', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
-} as const
-
 const setup = (on: On, answers: { complete?: () => unknown; fork?: () => unknown; otherSession?: unknown[] }): Record<string, unknown> => {
   const stored: Record<string, unknown> = {}
   let version = 0
@@ -22,8 +15,6 @@ const setup = (on: On, answers: { complete?: () => unknown; fork?: () => unknown
     return { value: { isSet: true, version: ++version } } as never
   })
   on('clock.now', () => ({ value: now++ }))
-  on('command.list', () => ({ value: [] }))
-  on('ui.toast', () => ({ value: undefined }))
   on('model.complete', () => ({ value: answers.complete?.() }) as never)
   on('model.fork', () => ({ value: answers.fork?.() }) as never)
   return stored
@@ -32,20 +23,12 @@ const usage = { input_tokens: 1, output_tokens: 1, cache_creation_input_tokens: 
 const answered = (text: string) => ({ isAnswered: true, text, usage })
 const failed = { isAnswered: false, reason: 'empty-reply', usage }
 
-test('a note keeps its text, shows by title with a hover line, and goes away when done', async ($, on) => {
+test('a note keeps its text, word for word', async ($, on) => {
   const stored = setup(on, { complete: () => answered('Finish server backup') })
   await $.command.run({ command: 'next', args: 'finish the backup script in ~/lab and test a restore' })
   expect(stored.notes).toEqual([
     { id: '1000', title: 'Finish server backup', info: 'finish the backup script in ~/lab and test a restore' },
   ])
-  for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount({ ...PANE, surface } as never)
-    expect(await ui.find({ type: 'Button', key: 'b-note-1000' } as never)).toBeTruthy()
-    expect(await ui.find({ key: 'tip-note-1000' } as never)).toBeTruthy()
-    if (surface === 'desktop') await ui.press({ key: 'done-1000' } as never)
-    await ui.unmount()
-  }
-  expect(stored.notes).toEqual([])
 })
 
 test('a failed title call still saves the note', async ($, on) => {
